@@ -1,0 +1,5 @@
+name: health-service-sim
+description: Build and run healthcare discrete-event
+  simulations to explore patient flow, waiting times,
+  staffing, resource utilisation and service capacity
+  using health-service-sim.
