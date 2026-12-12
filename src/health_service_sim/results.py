@@ -17,8 +17,53 @@ from matplotlib.figure import Figure
 class Results:
     """Clock, model objects, and the entities that left the pathway.
 
-    Times stored on entities are minutes from ``start``. ``at`` converts
-    those minutes back to a datetime.
+    :func:`health_service_sim.runner.run` returns one of these. Times stored
+    on entities are minutes from ``start``. :meth:`at` converts those minutes
+    back to a datetime.
+
+    Parameters
+    ----------
+    start : datetime
+        Date and time of simulation minute 0.
+    until_minutes : float
+        Length of the run, in minutes after ``start``.
+    seed : int
+        Seed passed to ``random.seed`` before the model was built.
+    processes : sequence of Process
+        Pathway steps from the :class:`~health_service_sim.runner.Setup`.
+    resources : sequence of BaseResource
+        Staff and equipment from that setup.
+    generators : sequence of Generator
+        Arrival processes from that setup.
+
+    Attributes
+    ----------
+    start : datetime
+        Date and time of simulation minute 0.
+    until : datetime
+        Date and time the run stopped.
+    seed : int
+        Random seed used for the run.
+    processes : list of Process
+        Pathway steps.
+    resources : list of BaseResource
+        Staff and equipment.
+    generators : list of Generator
+        Arrival processes.
+    files : list of pathlib.Path
+        CSV files written for this run.
+    kpis : dict or None
+        Summaries stored by :meth:`report_kpis` and :meth:`report_utilisation`.
+        ``None`` before either is called.
+    chart : matplotlib.figure.Figure or None
+        Length-of-stay chart from the latest :meth:`report_kpis` call.
+    exited : list of dict
+        Entities that left the pathway. Each dict has ``entity``, ``process``,
+        ``exit_time``, ``exit_at``, and ``length_of_stay``.
+
+    See Also
+    --------
+    KpiReport
     """
 
     def __init__(self, start, until_minutes, seed, processes, resources, generators):
@@ -46,14 +91,36 @@ class Results:
                 })
 
     def at(self, minutes: float) -> datetime:
-        """Datetime for a simulation time in minutes."""
+        """Datetime for a simulation time in minutes.
+
+        Parameters
+        ----------
+        minutes : float
+            Minutes after ``start``.
+
+        Returns
+        -------
+        datetime
+            ``start`` plus ``minutes``.
+        """
         return self.start + timedelta(minutes=float(minutes))
 
     def write_entity_times(self, directory) -> Path:
         """Write one row per entity per process: id, entry time, and exit time.
 
         Entry is when the entity reached that process. Exit is when the
-        process finished it. More result files can be added beside this one.
+        process finished it. The file is also appended to ``files``.
+
+        Parameters
+        ----------
+        directory : path-like
+            Folder for ``entity_process_times.csv``. Created if it is missing.
+
+        Returns
+        -------
+        pathlib.Path
+            Path of the written CSV. Columns are ``entity_id``, ``process``,
+            ``entry``, and ``exit``.
         """
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
@@ -82,7 +149,19 @@ class Results:
 
         ``amount`` is the capacity held. A hold still open when the run stops
         is written as released at the simulation end. Equipment writes one
-        row per batch, because one batch occupies one unit of capacity.
+        row per batch, because one batch occupies one unit of capacity. The
+        file is also appended to ``files``.
+
+        Parameters
+        ----------
+        directory : path-like
+            Folder for ``resource_usage_times.csv``. Created if it is missing.
+
+        Returns
+        -------
+        pathlib.Path
+            Path of the written CSV. Columns are ``resource``, ``capacity``,
+            ``amount``, ``granted``, and ``released``.
         """
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
@@ -128,6 +207,21 @@ class Results:
         The chart is length of stay. Pass ``waiting_time_graph=True`` to add
         a second panel for waiting time. In a notebook, the return value
         shows the table and the chart. The summary is also stored on ``kpis``.
+
+        Parameters
+        ----------
+        path : path-like
+            CSV written by :meth:`write_entity_times`.
+        window : int, optional
+            Entities in the trailing moving average. Default is 10. The first
+            entities use a shorter window.
+        waiting_time_graph : bool, optional
+            Add a waiting-time panel. Default is ``False``.
+
+        Returns
+        -------
+        KpiReport
+            Table, summary, and chart.
         """
         window = _checked_window(window)
         rows = _read_entity_times(path)
@@ -187,6 +281,18 @@ class Results:
         it ends: busy amount-minutes divided by capacity times that length.
         A resource on this result with no rows was idle. The summary is stored
         on ``kpis`` under ``utilisation`` and printed.
+
+        Parameters
+        ----------
+        path : path-like
+            CSV written by :meth:`write_resource_times`.
+
+        Returns
+        -------
+        dict
+            One entry per resource. Each value has ``capacity``,
+            ``busy_minutes``, ``available_minutes``, and ``utilisation``
+            as a percentage of the full simulation length.
         """
         horizon = _minutes_between(self.start, self.until)
         if horizon <= 0:
@@ -239,7 +345,19 @@ class Results:
 
 
 def format_timestamp(moment: datetime) -> str:
-    """Day/month/year and time of day."""
+    """Format a datetime as day/month/year and time of day.
+
+    Parameters
+    ----------
+    moment : datetime
+        Instant to write.
+
+    Returns
+    -------
+    str
+        ``dd/mm/YYYY HH:MM:SS``, with a fractional second when ``moment``
+        has one.
+    """
     text = moment.strftime("%d/%m/%Y %H:%M:%S")
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
@@ -247,7 +365,18 @@ def format_timestamp(moment: datetime) -> str:
 
 
 def parse_timestamp(text: str) -> datetime:
-    """Datetime written by ``format_timestamp``."""
+    """Read a datetime written by :func:`format_timestamp`.
+
+    Parameters
+    ----------
+    text : str
+        Timestamp in ``dd/mm/YYYY HH:MM:SS`` form.
+
+    Returns
+    -------
+    datetime
+        The parsed instant.
+    """
     try:
         if "." in text:
             return datetime.strptime(text, "%d/%m/%Y %H:%M:%S.%f")
@@ -655,11 +784,35 @@ def _end_slope(nearest, following, nearest_slope, following_slope):
 
 
 class KpiReport:
-    """KPI text and the length-of-stay chart.
+    """Table of pathway KPIs and the length-of-stay chart.
 
-    In a notebook the returned report renders the text and the chart. In a
-    script the text is printed. ``report["length_of_stay"]`` is the summary.
-    ``report.figure`` is the matplotlib figure.
+    :meth:`Results.report_kpis` returns one of these. In a notebook the
+    returned report renders the table and the chart. In a script the table is
+    printed. ``report["length_of_stay"]`` is that summary, and the same keys
+    exist for ``waiting_times`` and ``moving_averages``.
+
+    Parameters
+    ----------
+    summary : dict
+        ``length_of_stay``, ``waiting_times``, and ``moving_averages``.
+    text : str
+        Plain-text table of the same figures.
+    figure : matplotlib.figure.Figure
+        Length-of-stay chart. A waiting-time panel is included only when
+        requested.
+
+    Attributes
+    ----------
+    summary : dict
+        KPI numbers. Index the report with the same keys.
+    text : str
+        Plain-text table.
+    figure : matplotlib.figure.Figure
+        Chart drawn for this report.
+
+    See Also
+    --------
+    Results
     """
 
     def __init__(self, summary: dict, text: str, figure: Figure):
@@ -698,7 +851,16 @@ def _in_notebook() -> bool:
 
 
 def show_kpis(report: KpiReport):
-    """Show a report in a notebook. A script has already printed its text."""
+    """Show a report in a notebook.
+
+    A script has already printed the table from :meth:`Results.report_kpis`,
+    so this does nothing outside a notebook.
+
+    Parameters
+    ----------
+    report : KpiReport
+        Report returned by :meth:`Results.report_kpis`.
+    """
     if _in_notebook():
         from IPython.display import display
         display(report)

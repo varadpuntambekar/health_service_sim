@@ -1,0 +1,8 @@
+include pytest.ini
+recursive-include tests *.py
+recursive-include docs *.py
+recursive-include docs *.rst
+recursive-include examples *.ipynb
+recursive-include .github/workflows *.yml
+global-exclude __pycache__
+global-exclude *.py[cod]

@@ -13,15 +13,49 @@ class _ShiftWindow:
     """
 
     def minutes_until_open(self, dt: datetime) -> float:
+        """Minutes until this window next contains ``dt``.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to test.
+
+        Returns
+        -------
+        float
+            Zero when ``dt`` is already inside the window.
+        """
         raise NotImplementedError
 
     def is_available_at(self, dt: datetime) -> bool:
-        """True when ``dt`` is inside this window."""
+        """Whether ``dt`` is inside this window.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to test.
+
+        Returns
+        -------
+        bool
+            ``True`` when the window is open at ``dt``.
+        """
         # Boolean expression which tells if the window is open or not
         return self.minutes_until_open(dt) == 0.0
 
     def get_next_available_time(self, dt: datetime) -> datetime:
-        """``dt`` when the window is open, otherwise the next opening."""
+        """Next time this window is open.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to start from.
+
+        Returns
+        -------
+        datetime
+            ``dt`` when the window is already open, otherwise the next opening.
+        """
         # Datetime object that tells how much time is left for the next window to open
         return dt + timedelta(minutes=self.minutes_until_open(dt))
 
@@ -31,11 +65,36 @@ class TimeSlot(_ShiftWindow):
 
     The interval is half-open: ``start_time`` is included and ``end_time`` is
     not. A start later than the end crosses midnight, so Monday 22:00–06:00
-    covers Monday evening and Tuesday up to 06:00.
-    
-    One shift schedule can contain multiple different time slots, for example
-    Weekday 9 am to 5 pm and Saturday 9 am to 1 pm, with Sundays off. 
-    Hence creating another TimeSlot object, multiple timeslots together form a part of a schedule
+    covers Monday evening and Tuesday up to 06:00. Several time slots
+    together form a :class:`Schedule`, for example weekdays 09:00–17:00 and
+    Saturday 09:00–13:00.
+
+    A slot cannot start and end at the same clock time. A round-the-clock
+    day uses ``datetime.time.min`` through ``datetime.time.max``.
+
+    Parameters
+    ----------
+    start_time : datetime.time
+        Clock time when the interval opens.
+    end_time : datetime.time
+        Clock time when the interval closes. Must differ from ``start_time``.
+    days_of_week : list of int, optional
+        Weekdays the interval applies, ``0`` for Monday through ``6`` for
+        Sunday. Default is every day.
+
+    Attributes
+    ----------
+    start_time : datetime.time
+        Opening clock time.
+    end_time : datetime.time
+        Closing clock time.
+    days_of_week : list of int
+        Weekdays, sorted and without duplicates.
+
+    See Also
+    --------
+    Schedule
+    HumanResource
     """
 
     def __init__(
@@ -60,7 +119,18 @@ class TimeSlot(_ShiftWindow):
         self.days_of_week = sorted(set(days))
 
     def minutes_until_open(self, dt: datetime) -> float:
-        """Minutes until this slot next contains ``dt``. Zero if it does now."""
+        """Minutes until this slot next contains ``dt``.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to test.
+
+        Returns
+        -------
+        float
+            Zero when the slot already contains ``dt``.
+        """
         
         # Boolean expression which tells if the slot contains the datetime
         if self._contains(dt):
@@ -68,7 +138,18 @@ class TimeSlot(_ShiftWindow):
         return _minutes_between(dt, self._next_opening(dt))
 
     def minutes_until_end(self, dt: datetime) -> float:
-        """Minutes until this slot no longer contains ``dt``. Zero if it does not."""
+        """Minutes until this slot no longer contains ``dt``.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to test.
+
+        Returns
+        -------
+        float
+            Zero when the slot does not contain ``dt``.
+        """
         # Boolean expression which tells if the slot does not contain the datetime
         if not self._contains(dt):
             return 0.0
@@ -138,7 +219,30 @@ class TimeSlot(_ShiftWindow):
 
 
 class Schedule(_ShiftWindow):
-    """A shift: every timeslot during which one human resource can be requested."""
+    """A shift: every timeslot during which a human resource can be requested.
+
+    The person is available when the clock falls inside any one timeslot.
+    Add slots with :meth:`add_time_slot` or pass them to the constructor.
+
+    Parameters
+    ----------
+    name : str
+        Name of the shift, stored for display.
+    time_slots : list of TimeSlot, optional
+        Intervals that already belong to the shift. Default is none.
+
+    Attributes
+    ----------
+    name : str
+        Name of the shift.
+    time_slots : list of TimeSlot
+        Intervals during which the shift is open.
+
+    See Also
+    --------
+    TimeSlot
+    HumanResource
+    """
 
     def __init__(self, name: str, time_slots: list[TimeSlot] | None = None):
         self.name = name
@@ -152,14 +256,41 @@ class Schedule(_ShiftWindow):
         end_time: time,
         days_of_week: list[int] | None = None,
     ) -> TimeSlot:
-        """Append a timeslot and return it."""
+        """Append a timeslot and return it.
+
+        Parameters
+        ----------
+        start_time : datetime.time
+            Clock time when the interval opens.
+        end_time : datetime.time
+            Clock time when the interval closes.
+        days_of_week : list of int, optional
+            Weekdays the interval applies, ``0`` for Monday through ``6``
+            for Sunday. Default is every day.
+
+        Returns
+        -------
+        TimeSlot
+            The slot that was added.
+        """
         slot = TimeSlot(start_time, end_time, days_of_week)
         self.time_slots.append(slot)
         return slot
 
     # Some functions in the Schedule class are repeated as one schedule can contain multiple timeslots
     def minutes_until_open(self, dt: datetime) -> float:
-        """Minutes until the next timeslot. Zero when one is already open."""
+        """Minutes until the next timeslot.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to test.
+
+        Returns
+        -------
+        float
+            Zero when one timeslot is already open.
+        """
         # If the schedule has no timeslots, then raise an error
         if not self.time_slots:
             raise ValueError(f"schedule {self.name!r} has no timeslots")
@@ -167,7 +298,18 @@ class Schedule(_ShiftWindow):
         return min(slot.minutes_until_open(dt) for slot in self.time_slots)
 
     def minutes_until_closed(self, dt: datetime) -> float:
-        """Minutes until every timeslot containing ``dt`` has ended."""
+        """Minutes until every timeslot containing ``dt`` has ended.
+
+        Parameters
+        ----------
+        dt : datetime
+            Clock time to test.
+
+        Returns
+        -------
+        float
+            Zero when no timeslot contains ``dt``.
+        """
         # Calculate the remaining minutes until every timeslot containing the given datetime has ended
         remaining = [
             wait
@@ -185,9 +327,34 @@ class Schedule(_ShiftWindow):
 class ResourceRequest(Event):
     """A request for part of a resource's capacity.
 
-    ``waiting_time`` is the minutes from the request to the grant.
-    ``holding_time`` is the minutes from the grant until release, or until now
-    if the request is still held.
+    :meth:`BaseResource.request` returns one of these. Yield it to wait until
+    the capacity is granted. ``waiting_time`` is the minutes from the request
+    to the grant. ``holding_time`` is the minutes from the grant until
+    release, or until now if the request is still held.
+
+    Parameters
+    ----------
+    resource : BaseResource
+        Pool this request draws from.
+    amount : float
+        Capacity requested. Must be positive and no greater than the pool.
+
+    Attributes
+    ----------
+    resource : BaseResource
+        Pool this request draws from.
+    amount : float
+        Capacity requested.
+    requested_at : float
+        Simulation minute the request was made.
+    granted_at : float or None
+        Simulation minute the capacity was granted. ``None`` while queued.
+    released_at : float or None
+        Simulation minute the capacity was returned. ``None`` while held.
+
+    See Also
+    --------
+    BaseResource
     """
 
     def __init__(self, resource: "BaseResource", amount: float):
@@ -200,25 +367,35 @@ class ResourceRequest(Event):
 
     @property
     def waiting_time(self) -> float:
-        '''
-        This function is used to calculate the waiting time for a request
-        This is the time that the resource had to wait before starting the work
-        This is different than the patient or the entity having to wait for a process
-        That is a different calculation
-        These timestamps are used to calculate resource utilisation percentages as we can calculate holding time
-        and divide it by total time to get that ratio. 
-        '''
+        """Minutes from the request until capacity was granted.
+
+        This is how long the request waited for the resource. It is separate
+        from the time an entity spends at a process. A request that has not
+        been granted yet is measured up to the current simulation minute.
+
+        Returns
+        -------
+        float
+            Minutes spent waiting for a grant.
+        """
         # If the request has not been granted, then return the current time
         granted = self.env.now if self.granted_at is None else self.granted_at
         return granted - self.requested_at
 
     @property
     def holding_time(self) -> float | None:
-        '''
-        This function measures the total time for which the resource was held by the request after it was granted.
-        The resource can be granted and the process might still not start if other resources required by the process are unavailable
-        This holding time is equal to the waiting time for this process only when the process has only 1 resource or the process starts immediately after being granted.        
-        '''
+        """Minutes the capacity has been held since it was granted.
+
+        The resource can be granted before the process starts, when the
+        process is still waiting for another resource. A request that has
+        not been granted returns ``None``. A request that is still held is
+        measured up to the current simulation minute.
+
+        Returns
+        -------
+        float or None
+            Minutes held, or ``None`` before the grant.
+        """
         if self.granted_at is None:
             return None
         released = self.env.now if self.released_at is None else self.released_at
@@ -226,16 +403,43 @@ class ResourceRequest(Event):
 
 
 class BaseResource:
-    """
-    This is the parent class for all resources in the simulation package. 
-    All other resources inherit from this class.
-    Type of pre-defined resources will be HumanResource, Equipment and Space which all together will 
-    A pool of capacity that processes request and release.
+    """A pool of capacity that processes request and release.
 
-    ``capacity`` is a float, so a pool can represent a fraction of a person or
-    a machine. ``request(amount)`` returns an event that succeeds when that
-    amount is free. ``release`` gives the amount back and records how long it
-    was held. Requests are granted in the order they were made.
+    ``capacity`` is a float, so a pool can represent a fraction of a person
+    or a machine. :meth:`request` returns a :class:`ResourceRequest` that
+    succeeds when that amount is free. :meth:`release` gives the amount back
+    and records how long it was held. Requests are granted in the order they
+    were made.
+
+    :class:`HumanResource` and :class:`Equipment` specialise this pool.
+    A resource with no shift, including this class, can be requested at any
+    time of day.
+
+    Parameters
+    ----------
+    env : simpy.Environment
+        Simulation environment. ``env.now`` is minutes from the start.
+    capacity : float
+        Total capacity. Must be positive.
+    name : str, optional
+        Name recorded in the resource-usage file. Default is ``'BaseResource'``.
+
+    Attributes
+    ----------
+    env : simpy.Environment
+        Simulation environment.
+    name : str
+        Name recorded in the resource-usage file.
+    usage_log : list of dict
+        Completed holds. Each dict has ``amount``, ``granted_at``, and
+        ``released_at``, in simulation minutes. ``capacity``, ``in_use``,
+        ``available``, and ``queue`` are properties.
+
+    See Also
+    --------
+    HumanResource
+    Equipment
+    ResourceRequest
     """
 
     def __init__(self, env: Environment, capacity: float, name: str = "BaseResource"):
@@ -250,23 +454,65 @@ class BaseResource:
 
     @property
     def capacity(self) -> float:
+        """Total capacity of the pool.
+
+        Returns
+        -------
+        float
+            Capacity set when the resource was created.
+        """
         return self._capacity
 
     @property
     def in_use(self) -> float:
+        """Capacity currently held.
+
+        Returns
+        -------
+        float
+            Sum of the amounts of granted requests that have not been released.
+        """
         return self._in_use
 
     @property
     def available(self) -> float:
+        """Capacity that can still be granted.
+
+        Returns
+        -------
+        float
+            ``capacity`` minus ``in_use``.
+        """
         return self._capacity - self._in_use
 
     @property
     def queue(self) -> tuple[ResourceRequest, ...]:
-        """Requests waiting for capacity, oldest first."""
+        """Requests waiting for capacity, oldest first.
+
+        Returns
+        -------
+        tuple of ResourceRequest
+            Requests that have not been granted.
+        """
         return tuple(self._queue)
 
     def request(self, amount: float = 1.0) -> ResourceRequest:
-        """Ask for ``amount`` of the capacity. Yield the result to wait."""
+        """Ask for ``amount`` of the capacity.
+
+        Yield the returned request to wait until it is granted. Requests are
+        granted in the order they were made, and only when that amount is free.
+
+        Parameters
+        ----------
+        amount : float, optional
+            Capacity to reserve. Default is ``1``. Must be positive and no
+            greater than ``capacity``.
+
+        Returns
+        -------
+        ResourceRequest
+            The request. It has already succeeded when the amount was free.
+        """
         # Create a new ResourceRequest object with the given amount
         usage = ResourceRequest(self, self._checked_amount(amount))
         # Add the usage to the queue
@@ -276,7 +522,18 @@ class BaseResource:
         return usage
 
     def release(self, usage: ResourceRequest) -> ResourceRequest:
-        """Return the capacity held by ``usage`` and stamp its holding time."""
+        """Return the capacity held by ``usage``.
+
+        Parameters
+        ----------
+        usage : ResourceRequest
+            A request this resource has granted and not yet released.
+
+        Returns
+        -------
+        ResourceRequest
+            The same request, with ``released_at`` set to the current minute.
+        """
         # Error handling for the request
         if usage.resource is not self:
             raise ValueError("request belongs to a different resource")
@@ -330,7 +587,12 @@ class BaseResource:
     def occupancy(self) -> list[dict]:
         """Capacity held from each grant until its release.
 
-        A hold that has not been released has ``released_at`` None.
+        Returns
+        -------
+        list of dict
+            Completed holds, then holds that are still open. Each dict has
+            ``amount``, ``granted_at``, and ``released_at``. An open hold has
+            ``released_at`` ``None``.
         """
         intervals = [dict(item) for item in self.usage_log]
         for usage in self._held:
@@ -360,6 +622,36 @@ class HumanResource(BaseResource):
     is available when the simulation clock falls inside any one of them.
     A request made outside the shift waits until the next timeslot and until
     the capacity is free. A request already granted stays held until release.
+
+    Parameters
+    ----------
+    env : simpy.Environment
+        Simulation environment. ``env.now`` is minutes from the start.
+    capacity : float
+        How many of this role can be with an entity at once. A value such as
+        ``2.5`` is allowed.
+    simulation_start_datetime : datetime
+        Date and time of simulation minute 0. Pass the same value given to
+        :func:`health_service_sim.runner.run`.
+    schedule : Schedule
+        Shift during which requests can be granted. It needs at least one
+        :class:`TimeSlot`.
+    name : str, optional
+        Name recorded in the resource-usage file. Default is
+        ``'HumanResource'``.
+
+    Attributes
+    ----------
+    simulation_start_datetime : datetime
+        Date and time of simulation minute 0.
+    schedule : Schedule
+        Shift during which requests can be granted.
+
+    See Also
+    --------
+    Schedule
+    TimeSlot
+    BaseResource
     """
 
     def __init__(
@@ -382,7 +674,13 @@ class HumanResource(BaseResource):
         self.env.process(self._follow_shift())
 
     def on_shift(self) -> bool:
-        """True when the current simulation time is inside the shift."""
+        """Whether the current simulation time is inside the shift.
+
+        Returns
+        -------
+        bool
+            ``True`` when a request can be granted now, subject to capacity.
+        """
         return self.schedule.is_available_at(self._clock())
 
     def _can_grant(self, amount: float) -> bool:
@@ -431,6 +729,28 @@ class Equipment(BaseResource):
     ``batch_size`` is the number of requests required to start one batch.
     One request is one item. The machine stays occupied until every item in
     that batch has been released, and a short queue is not granted.
+
+    Parameters
+    ----------
+    env : simpy.Environment
+        Simulation environment. ``env.now`` is minutes from the start.
+    capacity : int
+        How many batches can run at the same time. Must be a positive integer.
+    batch_size : int, optional
+        Items required to start one batch. Default is ``1``.
+    name : str, optional
+        Name recorded in the resource-usage file. Default is ``'Equipment'``.
+
+    Attributes
+    ----------
+    batch_size : int
+        Items required to start one batch. ``capacity`` is the number of
+        batches that can run at the same time.
+
+    See Also
+    --------
+    BaseResource
+    Process
     """
 
     def __init__(
@@ -446,16 +766,52 @@ class Equipment(BaseResource):
 
     @property
     def capacity(self) -> int:
+        """Batches that can run at the same time.
+
+        Returns
+        -------
+        int
+            Capacity set when the machine was created.
+        """
         return int(self._capacity)
 
     def request(self, amount: float = 1) -> ResourceRequest:
-        """Queue one item. It is granted when a full batch can start."""
+        """Queue one item.
+
+        The request is granted when a full batch can start. ``amount`` must
+        be ``1``. Set ``batch_size`` on the machine to change how many items
+        start a batch.
+
+        Parameters
+        ----------
+        amount : float, optional
+            Must be ``1``. Default is ``1``.
+
+        Returns
+        -------
+        ResourceRequest
+            The queued item.
+        """
         if amount != 1:
             raise ValueError("an equipment request is one item; set batch_size on the machine")
         return super().request(1)
 
     def release(self, usage: ResourceRequest) -> ResourceRequest:
-        """Release one item. The machine frees when the rest of its batch is released."""
+        """Release one item.
+
+        The machine stays occupied until every item in that batch has been
+        released.
+
+        Parameters
+        ----------
+        usage : ResourceRequest
+            One granted item from this machine.
+
+        Returns
+        -------
+        ResourceRequest
+            The same request, with ``released_at`` set.
+        """
         # Error handling for the request
         if usage.resource is not self:
             raise ValueError("request belongs to a different resource")
@@ -502,7 +858,17 @@ class Equipment(BaseResource):
                 usage.succeed()
 
     def occupancy(self) -> list[dict]:
-        """One interval per batch. A batch uses one unit of capacity."""
+        """One interval per batch.
+
+        A batch uses one unit of capacity from the grant until the last item
+        in that batch is released.
+
+        Returns
+        -------
+        list of dict
+            Completed batches, then batches that are still running. Each dict
+            has ``amount`` ``1.0``, ``granted_at``, and ``released_at``.
+        """
         intervals = [dict(item) for item in self.usage_log]
         seen = set()
         for usage in self._held:

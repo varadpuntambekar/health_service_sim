@@ -2,13 +2,13 @@
 
 import simpy
 
-from health_service_sim.entities import Patient, Slide
+from health_service_sim.entities import CytoSlide, Patient
 from health_service_sim.generator import Generator
 
 
 def test_patient_and_slide_can_be_created_directly():
     patient = Patient(id=3, arrival_time=15)
-    slide = Slide(id=4, arrival_time=20, is_pap=True, is_positive=False)
+    slide = CytoSlide(id=4, arrival_time=20, is_pap=True, is_positive=False)
 
     assert patient.id == 3
     assert patient.arrival_time == 15
@@ -28,7 +28,7 @@ def test_generator_builds_slides_with_their_properties():
     Generator(
         env,
         "slides",
-        Slide,
+        CytoSlide,
         first_stage=FirstProcess(),
         working_days=list(range(7)),
         working_hours=(0, 24),
@@ -38,7 +38,7 @@ def test_generator_builds_slides_with_their_properties():
     env.run(until=1)
 
     slide = created[0]
-    assert isinstance(slide, Slide)
+    assert isinstance(slide, CytoSlide)
     assert slide.id == 1
     assert slide.arrival_time == 0
     assert slide.is_pap is True

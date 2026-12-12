@@ -22,7 +22,80 @@ class Generator:
     minute 0 is Monday at the opening hour.
 
     Arrival draws use the standard-library ``random`` module, so a seed set
-    with ``random.seed`` applies to this generator.
+    with ``random.seed`` applies to this generator. Pass the same start
+    datetime given to :func:`health_service_sim.runner.run`.
+
+    Parameters
+    ----------
+    env : simpy.Environment
+        Simulation environment. ``env.now`` is minutes from the start.
+    name : str
+        Name of this generator.
+    entity_class : type
+        Class constructed for each entity, as
+        ``entity_class(id=..., arrival_time=..., **properties)``.
+    first_stage : object, optional
+        Object with ``add_item(entity)``. Entities are passed there when set.
+    working_days : list of int, optional
+        Days generation is allowed, ``0`` for Monday through ``6`` for
+        Sunday. Default is Monday to Saturday.
+    working_hours : tuple of (int, int), optional
+        Daily window on a 24-hour clock, half-open ``[start, end)``.
+        Default is ``(9, 16)``. ``(0, 24)`` stays open all day.
+    arrival_params : dict, optional
+        ``{'distribution': name, 'params': {...}}``.
+
+        ``constant`` spaces arrivals evenly. ``poisson`` draws exponential
+        gaps, which is a Poisson process. Both take ``params['rate']``, the
+        mean number of entities per working day.
+
+        ``uniform`` draws each gap independently from ``params['min']`` to
+        ``params['max']``, in minutes.
+
+        Default is a Poisson process with rate 5 per working day.
+    entity_properties : dict or callable, optional
+        Fixed properties, or a zero-argument callable that returns a dict.
+    simulation_start_datetime : datetime, optional
+        Date and time of simulation minute 0. Default is Monday at the
+        opening hour of ``working_hours``.
+
+    Attributes
+    ----------
+    name : str
+        Name of this generator.
+    entity_class : type
+        Class constructed for each entity.
+    entity_count : int
+        Number of entities created so far.
+    working_days : list of int
+        Days generation is allowed.
+    working_hours : tuple of (int, int)
+        Daily window, half-open ``[start, end)``.
+    arrival_params : dict
+        Checked distribution name and parameters.
+
+    Examples
+    --------
+    A weekday Pap-smear arrival process, five slides per working day:
+
+    .. code-block:: python
+
+       generator = Generator(
+           env=env,
+           name="pap_arrivals",
+           entity_class=CytoSlide,
+           first_stage=fixation,
+           working_days=[0, 1, 2, 3, 4],
+           working_hours=(9, 16),
+           arrival_params={"distribution": "poisson", "params": {"rate": 5}},
+           simulation_start_datetime=start,
+       )
+
+    See Also
+    --------
+    Process
+    Patient
+    CytoSlide
     """
 
     def __init__(
@@ -37,58 +110,6 @@ class Generator:
         entity_properties: Optional[Union[dict, Callable]] = None,
         simulation_start_datetime: Optional[datetime] = None,
     ):
-        """
-        Parameters
-        ----------
-        env : simpy.Environment
-            Simulation environment. ``env.now`` is minutes from the start.
-        name : str
-            Name of this generator.
-        entity_class : type
-            Class constructed for each entity, as
-            ``entity_class(id=..., arrival_time=..., **properties)``.
-        first_stage : optional
-            Object with ``add_item(entity)``. Entities are passed there when set.
-        working_days : list of int, optional
-            Days generation is allowed, 0 = Monday through 6 = Sunday.
-            Default is Monday–Saturday.
-        working_hours : tuple of (start_hour, end_hour), optional
-            Daily window on a 24-hour clock, half-open ``[start, end)``.
-            Default is (9, 16).
-        arrival_params : dict, optional
-            ``{'distribution': name, 'params': {...}}``.
-
-            ``constant`` spaces arrivals evenly. ``poisson`` draws exponential
-            gaps, which is a Poisson process. Both take ``params['rate']``:
-            the mean number of entities per working day.
-
-            ``uniform`` draws each gap independently from ``params['min']`` to
-            ``params['max']``, in minutes.
-
-            Default is a Poisson process with rate 5 per working day.
-        entity_properties : dict or callable, optional
-            Fixed properties, or a zero-argument callable that returns a dict.
-        simulation_start_datetime : datetime, optional
-            Date and time of simulation minute 0. Pass the start value given
-            to ``run`` so arrivals use the same clock. Default is Monday at
-            the opening hour of ``working_hours``.
-
-        Example
-        -------
-        generator = Generator(
-            env=env,
-            name='pap_arrivals',
-            entity_class=CytoSlide,
-            first_stage=fixation_stage,
-            working_days=[0, 1, 2, 3, 4, 5],
-            working_hours=(9, 16),
-            arrival_params={'distribution': 'poisson', 'params': {'rate': 5}},
-            entity_properties=lambda: {
-                'is_pap': True,
-                'is_positive': random.random() < 0.05,
-            },
-        )
-        """
         self.env = env
         self.name = name
         self.entity_class = entity_class
@@ -130,7 +151,17 @@ class Generator:
         return (24 - hour) * 60 + (days_ahead - 1) * MINUTES_PER_DAY + start_hour * 60
 
     def get_inter_arrival_time(self) -> float:
-        """Draw the next gap between arrivals, in minutes."""
+        """Draw the next gap between arrivals, in minutes.
+
+        A constant or Poisson rate is the mean number of entities per working
+        day, converted to a gap using the length of ``working_hours``. A
+        uniform gap uses ``min`` and ``max`` directly.
+
+        Returns
+        -------
+        float
+            Minutes until the next entity.
+        """
         distribution = self.arrival_params["distribution"]
         params = self.arrival_params["params"]
         working_minutes = (self.working_hours[1] - self.working_hours[0]) * 60
@@ -142,7 +173,12 @@ class Generator:
         return random.uniform(params["min"], params["max"])
 
     def run(self):
-        """Create entities while the schedule is open, then wait out the close."""
+        """Create entities while the schedule is open, then wait out the close.
+
+        This is a SimPy generator. :func:`health_service_sim.runner.run`
+        starts it. Each entity is passed to ``first_stage.add_item`` when a
+        first stage was given.
+        """
         while True:
             # Checks if the health service closed or not
             closed_for = self._minutes_until_open()

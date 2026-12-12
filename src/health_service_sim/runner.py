@@ -16,8 +16,34 @@ from health_service_sim.results import Results, format_timestamp, show_kpis
 class Setup:
     """The processes, resources, and generators a model is made of.
 
-    ``setup`` returns one of these. Each list may only contain that kind of
-    object: a human resource or a piece of equipment counts as a resource.
+    The function passed to :func:`run` returns one of these. Each list may
+    only contain that kind of object. A human resource or a piece of
+    equipment counts as a resource.
+
+    Parameters
+    ----------
+    processes : list of Process, optional
+        Pathway steps. Default is an empty list.
+    resources : list of BaseResource, optional
+        Staff and equipment, including subclasses. Default is an empty list.
+    generators : list of Generator, optional
+        Arrival processes. Default is an empty list.
+
+    Attributes
+    ----------
+    processes : list of Process
+        Pathway steps.
+    resources : list of BaseResource
+        Staff and equipment.
+    generators : list of Generator
+        Arrival processes.
+
+    See Also
+    --------
+    run
+    Process
+    BaseResource
+    Generator
     """
 
     processes: list[Process] = field(default_factory=list)
@@ -36,7 +62,7 @@ def run(start: datetime, until, random_seed: int, setup, output_dir="results") -
     ``start`` is the date and time of simulation minute 0. ``until`` is either
     a number of minutes after ``start``, or the datetime at which the run
     stops. You write ``setup(env, start)`` yourself and pass it in. That
-    function builds the model and returns a ``Setup``.
+    function builds the model and returns a :class:`Setup`.
 
     The simulation clock, ``env.now``, is minutes from ``start``. Pass
     ``start`` into each human resource and generator so they share that date.
@@ -44,6 +70,25 @@ def run(start: datetime, until, random_seed: int, setup, output_dir="results") -
     ``output_dir``, and a second CSV records when each resource was granted
     and released. Length of stay, process waiting time, and resource
     utilisation are read back from those files and printed.
+
+    Parameters
+    ----------
+    start : datetime
+        Date and time of simulation minute 0.
+    until : float or datetime
+        Minutes after ``start``, or the datetime at which the run stops.
+        Must be after ``start``.
+    random_seed : int
+        Seed passed to ``random.seed`` before ``setup`` is called.
+    setup : callable
+        ``setup(env, start)`` returns a :class:`Setup`.
+    output_dir : path-like, optional
+        Folder for the two CSV files. Default is ``'results'``.
+
+    Returns
+    -------
+    Results
+        Clock, model objects, written files, and the printed KPI summaries.
     """
     if not isinstance(start, datetime):
         raise TypeError("start must be a datetime")

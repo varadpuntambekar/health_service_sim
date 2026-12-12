@@ -6,17 +6,66 @@ import simpy
 
 
 class Process(simpy.events.Process):
-    '''
-    One step in a pathway, such as staining or screening.
+    """One step in a pathway, such as triage or screening.
 
-    Entities arrive through ``add_item``. ``run_process`` requests
+    Entities arrive through ``add_item``. Each run requests
     ``resources_requested`` in list order, holds them for a sampled service
-    time, releases them, and sends the entities to ``next_process``.
+    time, releases them, and sends the entities to ``next_process``. With no
+    next process, each entity leaves the pathway.
 
-    When ``is_batched`` is set, that run waits until ``batch_size`` entities
-    are waiting and then serves them together. Separate runs still proceed at
-    the same time, up to the capacity of the resources.
-    '''
+    When ``is_batched`` is set, a run waits until ``batch_size`` entities are
+    waiting and then serves them together. Separate runs still proceed at the
+    same time, up to the capacity of the resources.
+
+    Build a pathway from the last step backwards, because each step needs
+    ``next_process`` to already exist.
+
+    Parameters
+    ----------
+    env : simpy.Environment
+        Simulation environment. ``env.now`` is minutes from the start.
+    process_name : str
+        Name recorded in the result files.
+    resources_requested : list of BaseResource
+        Resources requested in this order and held together for the service
+        time. An empty list means the step needs no resource.
+    service_time_params : dict
+        ``{'distribution': name, 'params': {...}}``. ``name`` is
+        ``'constant'``, ``'exponential'``, or ``'uniform'``. A constant or
+        exponential time uses ``params['mean']`` in minutes. A uniform time
+        uses ``params['min']`` and ``params['max']``.
+    is_batched : bool, optional
+        Wait for ``batch_size`` entities and serve them in one run. Default
+        is ``False``.
+    batch_size : int, optional
+        Entities per run when ``is_batched`` is ``True``. Required then.
+    next_process : Process, optional
+        Where entities go after this step. ``None`` means they exit.
+
+    Attributes
+    ----------
+    process_name : str
+        Name recorded in the result files.
+    resources_requested : list of BaseResource
+        Resources held during the service time, in request order.
+    service_time_params : dict
+        Distribution used to sample the service time.
+    is_batched : bool
+        Whether a run waits for a full batch.
+    batch_size : int or None
+        Entities per batched run.
+    next_process : Process or None
+        Following step, or ``None`` when this step is the exit.
+    completed : list of dict
+        One record per finished run, including arrival, start, and finish.
+    exited : list of dict
+        Entities that left the pathway at this step, with their exit time.
+
+    See Also
+    --------
+    Generator
+    BaseResource
+    """
 
     def __init__(self, env, process_name, resources_requested, service_time_params,
                  is_batched=False, batch_size=None, next_process=None):
@@ -35,7 +84,14 @@ class Process(simpy.events.Process):
         super().__init__(env, self._collect())
 
     def add_item(self, entity):
-        """Accept one entity from a generator or from the previous process."""
+        """Accept one entity from a generator or from the previous process.
+
+        Parameters
+        ----------
+        entity : Entity
+            Person or specimen joining this step. Its arrival time is the
+            current simulation minute.
+        """
         # This function is used to add an entity to the batch. It also records the arrival time of the entity.
         self.batch.append(entity)
         self._arrival_time[id(entity)] = self.env.now
@@ -46,7 +102,17 @@ class Process(simpy.events.Process):
             waiting.succeed()
 
     def run_process(self, entities):
-        """Request each resource in order, then hold them for the service time."""
+        """Request each resource in order, then hold them for the service time.
+
+        This is a SimPy generator. Yield from it, or let the process do so
+        when a batch is ready. Resources are released if the run is
+        interrupted.
+
+        Parameters
+        ----------
+        entities : list of Entity
+            Entities served together in this run.
+        """
         # Record the time when the resources are acquired.
         acquire_at = self.env.now
         acquired = []
@@ -71,9 +137,14 @@ class Process(simpy.events.Process):
         self._send_on(entities)
 
     def sample_service_time(self) -> float:
-        """
-        Draw this run's service duration, in minutes.
-        This is a helper function used to draw a service time from a distribution described by the user
+        """Draw this run's service duration, in minutes.
+
+        The distribution is the one given as ``service_time_params``.
+
+        Returns
+        -------
+        float
+            Service duration in minutes, zero or greater.
         """
         
         distribution = self.service_time_params["distribution"]
